@@ -1,0 +1,200 @@
+name: EKA-PUSPITAWATI - TEST BUILD APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK, NDK and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK_ROOT="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK_ROOT/cmdline-tools" "$RUNNER_TEMP/android-tools"
+
+          curl -fsSL \
+            "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" \
+            -o "$RUNNER_TEMP/android-tools.zip"
+
+          unzip -q "$RUNNER_TEMP/android-tools.zip" \
+            -d "$RUNNER_TEMP/android-tools"
+
+          mkdir -p "$SDK_ROOT/cmdline-tools/latest"
+          cp -R "$RUNNER_TEMP/android-tools/cmdline-tools/." \
+            "$SDK_ROOT/cmdline-tools/latest/"
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses \
+            >/dev/null || true
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;30.0.16248370" \
+            "cmake;3.22.1"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Locate and verify EKA-PUSPITAWATI source
+        id: locate-source
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # The current repository layout keeps the Android project at repository root.
+          PROJECT_DIR="$GITHUB_WORKSPACE"
+          if [ ! -f "$PROJECT_DIR/settings.gradle.kts" ] || [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            mapfile -t CANDIDATES < <(
+              find "$GITHUB_WORKSPACE" \
+                -path "$GITHUB_WORKSPACE/.git" -prune -o \
+                -path "$GITHUB_WORKSPACE/.github" -prune -o \
+                -type f -name settings.gradle.kts -print |
+              while IFS= read -r settings; do
+                candidate="$(dirname "$settings")"
+                if [ -f "$candidate/app/build.gradle.kts" ]; then
+                  printf '%s\n' "$candidate"
+                fi
+              done
+            )
+            if [ "${#CANDIDATES[@]}" -ne 1 ]; then
+              echo "::error::Harus ditemukan tepat satu proyek Android EKA-PUSPITAWATI dengan settings.gradle.kts dan app/build.gradle.kts. Ditemukan: ${#CANDIDATES[@]}"
+              printf '%s\n' "${CANDIDATES[@]:-}"
+              exit 1
+            fi
+            PROJECT_DIR="${CANDIDATES[0]}"
+          fi
+
+          test -f "$PROJECT_DIR/settings.gradle.kts"
+          test -f "$PROJECT_DIR/app/build.gradle.kts"
+          grep -Fq 'rootProject.name = "EKA-PUSPITAWATI"' "$PROJECT_DIR/settings.gradle.kts" || {
+            echo "::error::rootProject.name bukan EKA-PUSPITAWATI"
+            exit 1
+          }
+          grep -Fq 'namespace = "id.desa.ekapuspitawati"' "$PROJECT_DIR/app/build.gradle.kts" || {
+            echo "::error::Namespace aplikasi tidak sesuai"
+            exit 1
+          }
+          grep -Fq 'applicationId = "id.desa.ekapuspitawati"' "$PROJECT_DIR/app/build.gradle.kts" || {
+            echo "::error::Application ID aplikasi tidak sesuai"
+            exit 1
+          }
+
+          echo "EKA_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Verified project directory: $PROJECT_DIR"
+
+      - name: Verify exact project identity
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$EKA_PROJECT_DIR"
+          test -f settings.gradle.kts
+          test -f app/build.gradle.kts
+          test -f app/src/main/cpp/CMakeLists.txt
+
+          grep -q 'rootProject.name = "EKA-PUSPITAWATI"' \
+            settings.gradle.kts
+
+          grep -q 'namespace = "id.desa.ekapuspitawati"' \
+            app/build.gradle.kts
+
+          grep -q 'applicationId = "id.desa.ekapuspitawati"' \
+            app/build.gradle.kts
+
+          grep -q 'ndkVersion = "30.0.16248370"' \
+            app/build.gradle.kts
+
+          grep -q 'version = "3.22.1"' \
+            app/build.gradle.kts
+
+          echo "Project identity and native build configuration verified."
+
+      - name: Verify native libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$EKA_PROJECT_DIR"
+
+          for ABI in arm64-v8a armeabi-v7a x86 x86_64; do
+            test -s "app/src/main/cpp/third_party/libs/$ABI/liblcms2.a"
+            echo "Verified liblcms2.a: $ABI"
+          done
+
+          test -s app/src/main/cpp/third_party/include/lcms2.h
+          test -s app/src/main/cpp/lcms2_jni.cpp
+
+      - name: Run Debug unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$EKA_PROJECT_DIR"
+          gradle --no-daemon :app:testDebugUnitTest --stacktrace
+
+      - name: Assemble Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$EKA_PROJECT_DIR"
+
+          gradle --no-daemon :app:assembleDebug --stacktrace
+
+          APK="$EKA_PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+
+      - name: Verify APK package and ARM64 native library
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+
+          "$AAPT" dump badging "$APK_PATH" \
+            | grep -F "package: name='id.desa.ekapuspitawati'"
+
+          unzip -l "$APK_PATH" \
+            | grep -F 'lib/arm64-v8a/liblcms2_jni.so'
+
+          echo "APK package and ARM64 native library verified."
+
+      - name: Calculate APK SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum "$APK_PATH"
+
+      - name: Upload test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: EKA-PUSPITAWATI-TEST-APK-REVISI-96-4-70
+          path: ${{ env.EKA_PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
