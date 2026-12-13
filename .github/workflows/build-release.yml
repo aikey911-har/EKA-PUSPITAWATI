@@ -1,4 +1,4 @@
-name: Build EKA-PUSPITAWATI Release Signed APK - REVISI 96.4.70 SCAN SURAT FOUNDATION
+name: Build EKA-PUSPITAWATI Release Signed APK
 
 on:
   workflow_dispatch:
@@ -50,25 +50,52 @@ jobs:
         with:
           gradle-version: '9.6.0'
 
-      - name: Locate exact EKA-PUSPITAWATI REVISI 96.4.70 source
+      - name: Locate and verify EKA-PUSPITAWATI source
+        id: locate-source
         shell: bash
         run: |
           set -euo pipefail
-          EXPECTED_DIR="$GITHUB_WORKSPACE/EKA-PUSPITAWATI-REVISI-96_4_70"
-          if [ ! -f "$EXPECTED_DIR/settings.gradle.kts" ] || [ ! -f "$EXPECTED_DIR/app/build.gradle.kts" ]; then
-            SOURCE_ZIP="$(find "$GITHUB_WORKSPACE" -maxdepth 3 -type f \
-              -iname 'EKA-PUSPITAWATI-REVISI-96_4_70*.zip' -print -quit)"
-            if [ -z "$SOURCE_ZIP" ]; then
-              echo "::error::Source REVISI 96.4.70 tidak ditemukan. Workflow menolak fallback ke source revisi lama."
+
+          # The current repository layout keeps the Android project at repository root.
+          PROJECT_DIR="$GITHUB_WORKSPACE"
+          if [ ! -f "$PROJECT_DIR/settings.gradle.kts" ] || [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            mapfile -t CANDIDATES < <(
+              find "$GITHUB_WORKSPACE" \
+                -path "$GITHUB_WORKSPACE/.git" -prune -o \
+                -path "$GITHUB_WORKSPACE/.github" -prune -o \
+                -type f -name settings.gradle.kts -print |
+              while IFS= read -r settings; do
+                candidate="$(dirname "$settings")"
+                if [ -f "$candidate/app/build.gradle.kts" ]; then
+                  printf '%s\n' "$candidate"
+                fi
+              done
+            )
+            if [ "${#CANDIDATES[@]}" -ne 1 ]; then
+              echo "::error::Harus ditemukan tepat satu proyek Android EKA-PUSPITAWATI dengan settings.gradle.kts dan app/build.gradle.kts. Ditemukan: ${#CANDIDATES[@]}"
+              printf '%s\n' "${CANDIDATES[@]:-}"
               exit 1
             fi
-            unzip -oq "$SOURCE_ZIP" -d "$GITHUB_WORKSPACE"
+            PROJECT_DIR="${CANDIDATES[0]}"
           fi
-          test -f "$EXPECTED_DIR/settings.gradle.kts" || { echo "::error::settings.gradle.kts REVISI 96.4.70 tidak ditemukan"; exit 1; }
-          test -f "$EXPECTED_DIR/app/build.gradle.kts" || { echo "::error::app/build.gradle.kts REVISI 96.4.70 tidak ditemukan"; exit 1; }
-          grep -q 'rootProject.name = "EKA-PUSPITAWATI"' "$EXPECTED_DIR/settings.gradle.kts" || { echo "::error::Identitas root project tidak sesuai"; exit 1; }
-          echo "EKA_PROJECT_DIR=$EXPECTED_DIR" >> "$GITHUB_ENV"
-          echo "Selected source: $EXPECTED_DIR"
+
+          test -f "$PROJECT_DIR/settings.gradle.kts"
+          test -f "$PROJECT_DIR/app/build.gradle.kts"
+          grep -Fq 'rootProject.name = "EKA-PUSPITAWATI"' "$PROJECT_DIR/settings.gradle.kts" || {
+            echo "::error::rootProject.name bukan EKA-PUSPITAWATI"
+            exit 1
+          }
+          grep -Fq 'namespace = "id.desa.ekapuspitawati"' "$PROJECT_DIR/app/build.gradle.kts" || {
+            echo "::error::Namespace aplikasi tidak sesuai"
+            exit 1
+          }
+          grep -Fq 'applicationId = "id.desa.ekapuspitawati"' "$PROJECT_DIR/app/build.gradle.kts" || {
+            echo "::error::Application ID aplikasi tidak sesuai"
+            exit 1
+          }
+
+          echo "EKA_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Verified project directory: $PROJECT_DIR"
 
       - name: Run Debug unit tests
         shell: bash
@@ -123,7 +150,7 @@ jobs:
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: EKA-PUSPITAWATI-RELEASE-SIGNED-REVISI-96-4-70
+          name: EKA-PUSPITAWATI-RELEASE-SIGNED
           path: ${{ env.EKA_PROJECT_DIR }}/app/build/outputs/apk/release/EKA-PUSPITAWATI-RELEASE-SIGNED.apk
           if-no-files-found: error
           retention-days: 3
