@@ -66,7 +66,7 @@ jobs:
           test -s "$PART2" || { echo "::error::ZIP BAGIAN 2 tidak ditemukan di root repository."; exit 1; }
 
           EXPECTED1="d45a79378736e73c71aabd7669560b28f2fbccc9b380d3d159346bdd4fd71beb"
-          EXPECTED2="1b4c46b83baad8bfc8971ecc944019acb414834fd6d785ba26cd67bac3211068"
+          EXPECTED2="a1fb6d457f8bb700fbdced3995be7554a96d9cc5ddeb3e48b0abeaa4daa69ad8"
           ACTUAL1="$(sha256sum "$PART1" | awk '{print $1}')"
           ACTUAL2="$(sha256sum "$PART2" | awk '{print $1}')"
           test "$ACTUAL1" = "$EXPECTED1" || { echo "::error::SHA-256 BAGIAN 1 tidak cocok."; exit 1; }
