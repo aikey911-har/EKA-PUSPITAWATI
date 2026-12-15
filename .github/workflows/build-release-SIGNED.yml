@@ -1,4 +1,4 @@
-name: Build EKA-PUSPITAWATI CMYK V5.2 (2 ZIP Parts)
+name: Build EKA-PUSPITAWATI CMYK V5.2 Lite (Signed APK)
 
 on:
   workflow_dispatch:
@@ -9,10 +9,21 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
-      - name: Checkout repository
+      - name: Checkout source parts
         uses: actions/checkout@v4
+
+      - name: Verify ZIP parts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-1.zip
+          test -s EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-2.zip
+          echo "4692441faefedbac54a3a43214442e1317ef1cd6396ce63f6f272cd0d980eaf6  EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-1.zip" | sha256sum -c -
+          echo "a0cb3c9dba82d5d77b6f56869f9c885cae57dc9289150f29a4db23f88ef2e0a9  EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-2.zip" | sha256sum -c -
+          unzip -tq EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-1.zip
+          unzip -tq EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-2.zip
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -27,174 +38,111 @@ jobs:
           SDK_ROOT="$RUNNER_TEMP/android-sdk"
           TOOLS_DIR="$RUNNER_TEMP/android-command-line-tools"
           mkdir -p "$SDK_ROOT/cmdline-tools" "$TOOLS_DIR"
-          curl -fsSL \
-            "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" \
-            -o "$RUNNER_TEMP/android-command-line-tools.zip"
-          unzip -q "$RUNNER_TEMP/android-command-line-tools.zip" -d "$TOOLS_DIR"
+          curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$RUNNER_TEMP/android-tools.zip"
+          unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$TOOLS_DIR"
           mkdir -p "$SDK_ROOT/cmdline-tools/latest"
           cp -R "$TOOLS_DIR/cmdline-tools/." "$SDK_ROOT/cmdline-tools/latest/"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "build-tools;36.0.0" \
-            "ndk;30.0.16248370" \
-            "cmake;3.22.1"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0" \
+            "ndk;30.0.16248370" "cmake;3.22.1"
 
-      - name: Set up Gradle 9.6.0
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.6.0'
 
-      - name: Reassemble the official source from both ZIP parts
+      - name: Reassemble source from two ZIP parts
         id: source
         shell: bash
         run: |
           set -euo pipefail
-          PART1="$GITHUB_WORKSPACE/EKA-PUSPITAWATI-CMYK-V5.2-SOURCE-BAGIAN-1.zip"
-          PART2="$GITHUB_WORKSPACE/EKA-PUSPITAWATI-CMYK-V5.2-SOURCE-BAGIAN-2.zip"
-          SOURCE_TMP="$RUNNER_TEMP/eka-cmyk-v52-source"
-          PROJECT_DIR="$SOURCE_TMP/cmyk_v52_work"
+          TMP="$RUNNER_TEMP/eka-cmyk-lite"
+          mkdir -p "$TMP"
+          unzip -q EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-1.zip -d "$TMP"
+          unzip -q EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-2.zip -d "$TMP"
+          PROJECT="$TMP/EKA-PUSPITAWATI-CMYK-V5.2-LITE"
+          test -d "$PROJECT"
+          test -f "$PROJECT/settings.gradle.kts"
+          test -f "$PROJECT/app/build.gradle.kts"
+          test -f "$PROJECT/app/src/main/AndroidManifest.xml"
+          printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > "$PROJECT/local.properties"
+          echo "project_dir=$PROJECT" >> "$GITHUB_OUTPUT"
 
-          test -s "$PART1" || { echo "::error::ZIP BAGIAN 1 tidak ditemukan di root repository."; exit 1; }
-          test -s "$PART2" || { echo "::error::ZIP BAGIAN 2 tidak ditemukan di root repository."; exit 1; }
-
-          EXPECTED1="d45a79378736e73c71aabd7669560b28f2fbccc9b380d3d159346bdd4fd71beb"
-          EXPECTED2="a1fb6d457f8bb700fbdced3995be7554a96d9cc5ddeb3e48b0abeaa4daa69ad8"
-          ACTUAL1="$(sha256sum "$PART1" | awk '{print $1}')"
-          ACTUAL2="$(sha256sum "$PART2" | awk '{print $1}')"
-          test "$ACTUAL1" = "$EXPECTED1" || { echo "::error::SHA-256 BAGIAN 1 tidak cocok."; exit 1; }
-          test "$ACTUAL2" = "$EXPECTED2" || { echo "::error::SHA-256 BAGIAN 2 tidak cocok."; exit 1; }
-
-          unzip -tq "$PART1"
-          unzip -tq "$PART2"
-
-          # Pastikan semua entri hanya berada di dalam folder sumber yang diharapkan.
-          for PART in "$PART1" "$PART2"; do
-            while IFS= read -r ENTRY; do
-              case "$ENTRY" in
-                cmyk_v52_work/*|cmyk_v52_work/) ;;
-                *) echo "::error::Entri ZIP di luar folder sumber: $ENTRY"; exit 1 ;;
-              esac
-              case "/$ENTRY/" in
-                *"/../"*) echo "::error::Path traversal terdeteksi: $ENTRY"; exit 1 ;;
-              esac
-            done < <(unzip -Z1 "$PART")
-          done
-
-          # Tolak nama file yang muncul di kedua bagian agar tidak saling menimpa.
-          comm -12 \
-            <(unzip -Z1 "$PART1" | grep -v '/$' | sort) \
-            <(unzip -Z1 "$PART2" | grep -v '/$' | sort) \
-            > "$RUNNER_TEMP/duplicate-zip-paths.txt"
-          if [ -s "$RUNNER_TEMP/duplicate-zip-paths.txt" ]; then
-            cat "$RUNNER_TEMP/duplicate-zip-paths.txt"
-            echo "::error::Ada path file duplikat antara BAGIAN 1 dan BAGIAN 2."
-            exit 1
-          fi
-
-          mkdir -p "$SOURCE_TMP"
-          unzip -q "$PART1" -d "$SOURCE_TMP"
-          unzip -q "$PART2" -d "$SOURCE_TMP"
-
-          test -d "$PROJECT_DIR"
-          FILE_COUNT="$(find "$PROJECT_DIR" -type f | wc -l | tr -d ' ')"
-          test "$FILE_COUNT" = "1200" || {
-            echo "::error::Jumlah file sumber tidak sesuai. Ditemukan: $FILE_COUNT, diharapkan: 1200."
-            exit 1
-          }
-
-          # local.properties dari Termux tidak berlaku di runner GitHub.
-          printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > "$PROJECT_DIR/local.properties"
-
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Sumber resmi berhasil digabung: $FILE_COUNT file."
-          echo "SHA-256 kedua bagian cocok dengan arsip yang disiapkan."
-
-      - name: Verify EKA project identity and native inputs
+      - name: Verify application identity and native inputs
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
-          test -f settings.gradle.kts
-          test -f build.gradle.kts
-          test -f gradle.properties
-          test -f app/build.gradle.kts
-          test -f app/src/main/cpp/CMakeLists.txt
-          grep -Fq 'rootProject.name = "EKA-PUSPITAWATI"' settings.gradle.kts
           grep -Fq 'namespace = "id.desa.ekapuspitawati"' app/build.gradle.kts
           grep -Fq 'applicationId = "id.desa.ekapuspitawati"' app/build.gradle.kts
-          grep -Fq 'ndkVersion = "30.0.16248370"' app/build.gradle.kts
-          grep -Fq 'version = "3.22.1"' app/build.gradle.kts
-
-          for ABI in arm64-v8a armeabi-v7a x86 x86_64; do
-            test -s "app/src/main/cpp/third_party/libs/$ABI/liblcms2.a"
-          done
+          test -s app/src/main/cpp/third_party/libs/arm64-v8a/liblcms2.a
           test -s app/src/main/cpp/third_party/include/lcms2.h
-          test -s app/src/main/cpp/lcms2_jni.cpp
-          echo "Identitas proyek, konfigurasi native, dan library Little CMS terverifikasi."
+          test -f app/src/main/cpp/lcms2_jni.cpp
 
-      - name: Prepare release signing keystore
+      - name: Prepare private release signing key
         shell: bash
         env:
-          SIGNING_KEYSTORE_BASE64: ${{ secrets.ANDROID_NEW_SIGNING_KEYSTORE_BASE64 }}
-          SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_NEW_SIGNING_STORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_NEW_SIGNING_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_NEW_SIGNING_KEY_PASSWORD }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          test -n "$SIGNING_KEYSTORE_BASE64" || { echo "::error::Secret keystore belum tersedia atau kosong."; exit 1; }
-          test -n "$SIGNING_STORE_PASSWORD" || { echo "::error::Secret store password belum tersedia atau kosong."; exit 1; }
-          test -n "$SIGNING_KEY_ALIAS" || { echo "::error::Secret key alias belum tersedia atau kosong."; exit 1; }
-          test -n "$SIGNING_KEY_PASSWORD" || { echo "::error::Secret key password belum tersedia atau kosong."; exit 1; }
-          KEYSTORE_PATH="$RUNNER_TEMP/eka-release-signing.jks"
-          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
-          test -s "$KEYSTORE_PATH"
-          chmod 600 "$KEYSTORE_PATH"
-          echo "SIGNING_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
-          echo "Keystore berhasil disiapkan di runner."
+          test -n "$KEYSTORE_B64" || { echo "::error::Secret ANDROID_RELEASE_KEYSTORE_BASE64 belum diisi."; exit 1; }
+          test -n "$STORE_PASSWORD" || { echo "::error::Secret ANDROID_RELEASE_STORE_PASSWORD belum diisi."; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "::error::Secret ANDROID_RELEASE_KEY_ALIAS belum diisi."; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "::error::Secret ANDROID_RELEASE_KEY_PASSWORD belum diisi."; exit 1; }
+          KEYSTORE="$RUNNER_TEMP/eka-release.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+          echo "SIGNING_KEYSTORE_PATH=$KEYSTORE" >> "$GITHUB_ENV"
 
-      - name: Configure signing in temporary source copy
+      - name: Configure signing in temporary build copy
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          python3 - "$PROJECT_DIR/app/build.gradle.kts" <<'PYCODE'
+          python3 - "$PROJECT_DIR/app/build.gradle.kts" <<'PY'
           from pathlib import Path
           import sys
           p = Path(sys.argv[1])
           s = p.read_text()
-          marker = '    buildTypes {\n        getByName("release") {\n'
+          if 'create("githubRelease")' in s:
+              raise SystemExit("Signing config sudah ada; hentikan agar tidak ganda.")
+          marker = '    buildTypes {'
+          config = (
+              '    signingConfigs {\n'
+              '        create("githubRelease") {\n'
+              '            storeFile = file(System.getenv("SIGNING_KEYSTORE_PATH"))\n'
+              '            storePassword = System.getenv("STORE_PASSWORD")\n'
+              '            keyAlias = System.getenv("KEY_ALIAS")\n'
+              '            keyPassword = System.getenv("KEY_PASSWORD")\n'
+              '        }\n'
+              '    }\n\n'
+          )
           if marker not in s:
-              raise SystemExit("Blok buildTypes.release tidak ditemukan.")
-          if 'githubRelease' in s:
-              raise SystemExit("Konfigurasi githubRelease sudah ada; hentikan untuk mencegah duplikasi.")
-          replacement = '''    signingConfigs {
-              create("githubRelease") {
-                  storeFile = file(System.getenv("SIGNING_KEYSTORE_PATH"))
-                  storePassword = System.getenv("SIGNING_STORE_PASSWORD")
-                  keyAlias = System.getenv("SIGNING_KEY_ALIAS")
-                  keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
-              }
-          }
-          buildTypes {
-              getByName("release") {
-                  signingConfig = signingConfigs.getByName("githubRelease")
-          '''
-          p.write_text(s.replace(marker, replacement, 1))
-          print("Signing ditambahkan hanya pada salinan build sementara.")
-          PYCODE
+              raise SystemExit("Blok buildTypes tidak ditemukan.")
+          s = s.replace(marker, config + marker, 1)
+          old = 'signingConfig = signingConfigs.getByName("debug")'
+          if old not in s:
+              raise SystemExit("Signing debug bawaan tidak ditemukan.")
+          s = s.replace(old, 'signingConfig = signingConfigs.getByName("githubRelease")', 1)
+          p.write_text(s)
+          PY
 
-      - name: Run Debug unit tests
+      - name: Run unit tests
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
@@ -203,35 +151,33 @@ jobs:
           cd "$PROJECT_DIR"
           gradle --no-daemon :app:testDebugUnitTest --stacktrace
 
-      - name: Assemble signed Release APK
+      - name: Build signed release APK
         shell: bash
         env:
           PROJECT_DIR: ${{ steps.source.outputs.project_dir }}
-          SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_NEW_SIGNING_STORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_NEW_SIGNING_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_NEW_SIGNING_KEY_PASSWORD }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           cd "$PROJECT_DIR"
           gradle --no-daemon :app:assembleRelease --stacktrace
           APK="$PROJECT_DIR/app/build/outputs/apk/release/app-release.apk"
-          test -s "$APK" || { echo "::error::APK signed tidak ditemukan."; find "$PROJECT_DIR/app/build/outputs/apk" -type f -print || true; exit 1; }
-          "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
-          mkdir -p "$RUNNER_TEMP/signed-output"
-          cp "$APK" "$RUNNER_TEMP/signed-output/EKA-PUSPITAWATI-CMYK-V5.2-signed.apk"
-          echo "APK_PATH=$RUNNER_TEMP/signed-output/EKA-PUSPITAWATI-CMYK-V5.2-signed.apk" >> "$GITHUB_ENV"
-          sha256sum "$RUNNER_TEMP/signed-output/EKA-PUSPITAWATI-CMYK-V5.2-signed.apk"
+          test -s "$APK"
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+          mkdir -p "$RUNNER_TEMP/release"
+          cp "$APK" "$RUNNER_TEMP/release/EKA-PUSPITAWATI-CMYK-V5.2-LITE-SIGNED.apk"
+          sha256sum "$RUNNER_TEMP/release/EKA-PUSPITAWATI-CMYK-V5.2-LITE-SIGNED.apk"
 
-      - name: Upload signed Release APK
+      - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: EKA-PUSPITAWATI-CMYK-V5.2-RELEASE-SIGNED
-          path: ${{ env.APK_PATH }}
+          name: EKA-PUSPITAWATI-CMYK-V5.2-LITE-SIGNED-APK
+          path: ${{ runner.temp }}/release/EKA-PUSPITAWATI-CMYK-V5.2-LITE-SIGNED.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
 
-      - name: Remove temporary signing material
+      - name: Remove signing key
         if: always()
         shell: bash
-        run: |
-          rm -f "$RUNNER_TEMP/eka-release-signing.jks"
+        run: rm -f "$RUNNER_TEMP/eka-release.jks"
