@@ -1,0 +1,178 @@
+name: EKA-PUSPITAWATI CMYK V5.2 Lite - Test Build APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK, NDK and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK_ROOT/cmdline-tools" "$RUNNER_TEMP/android-cmdline-tools"
+          curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$RUNNER_TEMP/android-commandline-tools.zip"
+          unzip -q "$RUNNER_TEMP/android-commandline-tools.zip" -d "$RUNNER_TEMP/android-cmdline-tools"
+          mkdir -p "$SDK_ROOT/cmdline-tools/latest"
+          cp -R "$RUNNER_TEMP/android-cmdline-tools/cmdline-tools/." "$SDK_ROOT/cmdline-tools/latest/"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" "platforms;android-35" "build-tools;36.0.0" \
+            "ndk;30.0.16248370" "cmake;3.22.1"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Locate and combine CMYK V5.2 Lite source parts
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          PROJECT_DIR="$GITHUB_WORKSPACE"
+
+          # Jika repository berisi project Android secara langsung, gunakan itu.
+          if [[ ! -s "$PROJECT_DIR/settings.gradle.kts" || ! -s "$PROJECT_DIR/app/build.gradle.kts" ]]; then
+            echo "Project tidak berada di root repository. Mencari dua arsip sumber..."
+
+            # Menerima nama ZIP standar dan ZIP revisi yang memiliki akhiran,
+            # misalnya -ARSIP-SP-SPPT.
+            mapfile -t PART1_FILES < <(
+              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f \
+                -iname '*EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-1*.zip' \
+                -print | sort
+            )
+            mapfile -t PART2_FILES < <(
+              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f \
+                -iname '*EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-2*.zip' \
+                -print | sort
+            )
+
+            if (( ${#PART1_FILES[@]} == 0 )); then
+              echo "::error::ZIP BAGIAN 1 tidak ditemukan. Pastikan arsip sumber CMYK V5.2 LITE BAGIAN 1 sudah diunggah ke repository."
+              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f -iname '*.zip' -print || true
+              exit 1
+            fi
+            if (( ${#PART2_FILES[@]} == 0 )); then
+              echo "::error::ZIP BAGIAN 2 tidak ditemukan. Pastikan arsip sumber CMYK V5.2 LITE BAGIAN 2 sudah diunggah ke repository."
+              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f -iname '*.zip' -print || true
+              exit 1
+            fi
+
+            # Dahulukan paket revisi Arsip SP/SPPT jika ada; jika tidak,
+            # gunakan nama standar, lalu fallback ke arsip yang ditemukan.
+            PART1="${PART1_FILES[-1]}"
+            PART2="${PART2_FILES[-1]}"
+            for candidate in "${PART1_FILES[@]}"; do
+              if [[ "$candidate" == *"-ARSIP-SP-SPPT.zip" ]]; then PART1="$candidate"; fi
+            done
+            for candidate in "${PART2_FILES[@]}"; do
+              if [[ "$candidate" == *"-ARSIP-SP-SPPT.zip" ]]; then PART2="$candidate"; fi
+            done
+            echo "Menggunakan BAGIAN 1: $(basename "$PART1")"
+            echo "Menggunakan BAGIAN 2: $(basename "$PART2")"
+
+            unzip -tq "$PART1"
+            unzip -tq "$PART2"
+
+            SOURCE_DIR="$RUNNER_TEMP/eka-cmyk-source"
+            mkdir -p "$SOURCE_DIR"
+            unzip -oq "$PART1" -d "$SOURCE_DIR"
+            unzip -oq "$PART2" -d "$SOURCE_DIR"
+
+            # Cari root proyek berdasarkan pasangan settings.gradle.kts
+            # dan app/build.gradle.kts, bukan hanya nama folder ZIP.
+            PROJECT_DIR=""
+            while IFS= read -r -d '' SETTINGS_FILE; do
+              CANDIDATE="$(dirname "$SETTINGS_FILE")"
+              if [[ -s "$CANDIDATE/app/build.gradle.kts" ]]; then
+                PROJECT_DIR="$CANDIDATE"
+                break
+              fi
+            done < <(find "$SOURCE_DIR" -type f -name settings.gradle.kts -print0)
+
+            if [[ -z "$PROJECT_DIR" ]]; then
+              echo "::error::ZIP berhasil diekstrak, tetapi root proyek Android (settings.gradle.kts + app/build.gradle.kts) tidak ditemukan."
+              find "$SOURCE_DIR" -maxdepth 5 -type f \( -name settings.gradle.kts -o -name build.gradle.kts \) -print
+              exit 1
+            fi
+          fi
+
+          if [[ ! -s "$PROJECT_DIR/settings.gradle.kts" || ! -s "$PROJECT_DIR/app/build.gradle.kts" ]]; then
+            echo "::error::Folder proyek CMYK hasil penggabungan tidak lengkap: $PROJECT_DIR"
+            exit 1
+          fi
+
+          cd "$PROJECT_DIR"
+          test -s app/src/main/cpp/CMakeLists.txt
+          grep -Fq 'rootProject.name = "EKA-PUSPITAWATI"' settings.gradle.kts
+          grep -Fq 'namespace = "id.desa.ekapuspitawati"' app/build.gradle.kts
+          grep -Fq 'applicationId = "id.desa.ekapuspitawati"' app/build.gradle.kts
+          grep -Fq 'ndkVersion = "30.0.16248370"' app/build.gradle.kts
+          grep -Fq 'version = "3.22.1"' app/build.gradle.kts
+          test -s app/src/main/cpp/third_party/libs/arm64-v8a/liblcms2.a
+          test -s app/src/main/cpp/third_party/include/lcms2.h
+          test -s app/src/main/cpp/lcms2_jni.cpp
+
+          echo "EKA_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Sumber CMYK V5.2 LITE siap: $PROJECT_DIR"
+
+      - name: Run Debug unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$EKA_PROJECT_DIR"
+          gradle --no-daemon :app:testDebugUnitTest --stacktrace
+
+      - name: Assemble Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$EKA_PROJECT_DIR"
+          gradle --no-daemon :app:assembleDebug --stacktrace
+          APK="$EKA_PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+
+      - name: Verify APK package and configured native ABI
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          "$AAPT" dump badging "$APK_PATH" | grep -F "package: name='id.desa.ekapuspitawati'"
+          LIB="lib/arm64-v8a/liblcms2_jni.so"
+          unzip -Z1 "$APK_PATH" | grep -Fxq "$LIB"
+          echo "Package ID dan native library arm64-v8a terverifikasi."
+
+      - name: Calculate APK SHA-256
+        shell: bash
+        run: sha256sum "$APK_PATH"
+
+      - name: Upload test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: EKA-PUSPITAWATI-CMYK-V5.2-LITE-TEST-APK
+          path: ${{ env.EKA_PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7

@@ -51,24 +51,82 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           PROJECT_DIR="$GITHUB_WORKSPACE"
-          if [[ ! -f "$PROJECT_DIR/settings.gradle.kts" || ! -f "$PROJECT_DIR/app/build.gradle.kts" ]]; then
-            PART1="$(find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -iname 'EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-1.zip' -print -quit)"
-            PART2="$(find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -iname 'EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-2.zip' -print -quit)"
-            if [[ -z "$PART1" || -z "$PART2" ]]; then
-              echo "::error::Kedua ZIP CMYK V5.2 LITE BAGIAN 1 dan BAGIAN 2 wajib tersedia di repository."
+
+          # Jika repository berisi project Android secara langsung, gunakan itu.
+          if [[ ! -s "$PROJECT_DIR/settings.gradle.kts" || ! -s "$PROJECT_DIR/app/build.gradle.kts" ]]; then
+            echo "Project tidak berada di root repository. Mencari dua arsip sumber..."
+
+            # Menerima nama ZIP standar dan ZIP revisi yang memiliki akhiran,
+            # misalnya -ARSIP-SP-SPPT.
+            mapfile -t PART1_FILES < <(
+              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f \
+                -iname '*EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-1*.zip' \
+                -print | sort
+            )
+            mapfile -t PART2_FILES < <(
+              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f \
+                -iname '*EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-2*.zip' \
+                -print | sort
+            )
+
+            if (( ${#PART1_FILES[@]} == 0 )); then
+              echo "::error::ZIP BAGIAN 1 tidak ditemukan. Pastikan arsip sumber CMYK V5.2 LITE BAGIAN 1 sudah diunggah ke repository."
+              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f -iname '*.zip' -print || true
               exit 1
             fi
+            if (( ${#PART2_FILES[@]} == 0 )); then
+              echo "::error::ZIP BAGIAN 2 tidak ditemukan. Pastikan arsip sumber CMYK V5.2 LITE BAGIAN 2 sudah diunggah ke repository."
+              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f -iname '*.zip' -print || true
+              exit 1
+            fi
+
+            # Dahulukan paket revisi Arsip SP/SPPT jika ada; jika tidak,
+            # gunakan nama standar, lalu fallback ke arsip yang ditemukan.
+            PART1="${PART1_FILES[-1]}"
+            PART2="${PART2_FILES[-1]}"
+            for candidate in "${PART1_FILES[@]}"; do
+              if [[ "$candidate" == *"-ARSIP-SP-SPPT.zip" ]]; then PART1="$candidate"; fi
+            done
+            for candidate in "${PART2_FILES[@]}"; do
+              if [[ "$candidate" == *"-ARSIP-SP-SPPT.zip" ]]; then PART2="$candidate"; fi
+            done
+            echo "Menggunakan BAGIAN 1: $(basename "$PART1")"
+            echo "Menggunakan BAGIAN 2: $(basename "$PART2")"
+
+            unzip -tq "$PART1"
+            unzip -tq "$PART2"
+
             SOURCE_DIR="$RUNNER_TEMP/eka-cmyk-source"
             mkdir -p "$SOURCE_DIR"
             unzip -oq "$PART1" -d "$SOURCE_DIR"
             unzip -oq "$PART2" -d "$SOURCE_DIR"
-            PROJECT_DIR="$(find "$SOURCE_DIR" -type f -name settings.gradle.kts -print -quit | xargs -r dirname)"
+
+            # Cari root proyek berdasarkan pasangan settings.gradle.kts
+            # dan app/build.gradle.kts, bukan hanya nama folder ZIP.
+            PROJECT_DIR=""
+            while IFS= read -r -d '' SETTINGS_FILE; do
+              CANDIDATE="$(dirname "$SETTINGS_FILE")"
+              if [[ -s "$CANDIDATE/app/build.gradle.kts" ]]; then
+                PROJECT_DIR="$CANDIDATE"
+                break
+              fi
+            done < <(find "$SOURCE_DIR" -type f -name settings.gradle.kts -print0)
+
+            if [[ -z "$PROJECT_DIR" ]]; then
+              echo "::error::ZIP berhasil diekstrak, tetapi root proyek Android (settings.gradle.kts + app/build.gradle.kts) tidak ditemukan."
+              find "$SOURCE_DIR" -maxdepth 5 -type f \( -name settings.gradle.kts -o -name build.gradle.kts \) -print
+              exit 1
+            fi
           fi
-          test -n "$PROJECT_DIR"
+
+          if [[ ! -s "$PROJECT_DIR/settings.gradle.kts" || ! -s "$PROJECT_DIR/app/build.gradle.kts" ]]; then
+            echo "::error::Folder proyek CMYK hasil penggabungan tidak lengkap: $PROJECT_DIR"
+            exit 1
+          fi
+
           cd "$PROJECT_DIR"
-          test -s settings.gradle.kts
-          test -s app/build.gradle.kts
           test -s app/src/main/cpp/CMakeLists.txt
           grep -Fq 'rootProject.name = "EKA-PUSPITAWATI"' settings.gradle.kts
           grep -Fq 'namespace = "id.desa.ekapuspitawati"' app/build.gradle.kts
@@ -76,7 +134,11 @@ jobs:
           grep -Fq 'ndkVersion = "30.0.16248370"' app/build.gradle.kts
           grep -Fq 'version = "3.22.1"' app/build.gradle.kts
           test -s app/src/main/cpp/third_party/libs/arm64-v8a/liblcms2.a
+          test -s app/src/main/cpp/third_party/include/lcms2.h
+          test -s app/src/main/cpp/lcms2_jni.cpp
+
           echo "EKA_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Sumber CMYK V5.2 LITE siap: $PROJECT_DIR"
 
       - name: Build installable release APK
         shell: bash
