@@ -60,12 +60,12 @@ jobs:
             # misalnya -ARSIP-SP-SPPT.
             mapfile -t PART1_FILES < <(
               find "$GITHUB_WORKSPACE" -maxdepth 6 -type f \
-                -iname '*EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-1*.zip' \
+                -iname '*EKA-PUSPITAWATI-CMYK-V5.2-LITE*BAGIAN-1*.zip' \
                 -print | sort
             )
             mapfile -t PART2_FILES < <(
               find "$GITHUB_WORKSPACE" -maxdepth 6 -type f \
-                -iname '*EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-2*.zip' \
+                -iname '*EKA-PUSPITAWATI-CMYK-V5.2-LITE*BAGIAN-2*.zip' \
                 -print | sort
             )
 
