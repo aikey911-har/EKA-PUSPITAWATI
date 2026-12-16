@@ -1,0 +1,95 @@
+name: Build EKA PUSPITAWATI CMYK V5.2 Lite APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK, NDK and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK_ROOT/cmdline-tools" "$RUNNER_TEMP/android-cmdline-tools"
+          curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o "$RUNNER_TEMP/android-commandline-tools.zip"
+          unzip -q "$RUNNER_TEMP/android-commandline-tools.zip" -d "$RUNNER_TEMP/android-cmdline-tools"
+          mkdir -p "$SDK_ROOT/cmdline-tools/latest"
+          cp -R "$RUNNER_TEMP/android-cmdline-tools/cmdline-tools/." "$SDK_ROOT/cmdline-tools/latest/"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platform-tools" "platforms;android-35" "build-tools;36.0.0" \
+            "ndk;30.0.16248370" "cmake;3.22.1"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Locate and combine CMYK V5.2 Lite source parts
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROJECT_DIR="$GITHUB_WORKSPACE"
+          if [[ ! -f "$PROJECT_DIR/settings.gradle.kts" || ! -f "$PROJECT_DIR/app/build.gradle.kts" ]]; then
+            PART1="$(find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -iname 'EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-1.zip' -print -quit)"
+            PART2="$(find "$GITHUB_WORKSPACE" -maxdepth 4 -type f -iname 'EKA-PUSPITAWATI-CMYK-V5.2-LITE-SOURCE-BAGIAN-2.zip' -print -quit)"
+            if [[ -z "$PART1" || -z "$PART2" ]]; then
+              echo "::error::Kedua ZIP CMYK V5.2 LITE BAGIAN 1 dan BAGIAN 2 wajib tersedia di repository."
+              exit 1
+            fi
+            SOURCE_DIR="$RUNNER_TEMP/eka-cmyk-source"
+            mkdir -p "$SOURCE_DIR"
+            unzip -oq "$PART1" -d "$SOURCE_DIR"
+            unzip -oq "$PART2" -d "$SOURCE_DIR"
+            PROJECT_DIR="$(find "$SOURCE_DIR" -type f -name settings.gradle.kts -print -quit | xargs -r dirname)"
+          fi
+          test -n "$PROJECT_DIR"
+          cd "$PROJECT_DIR"
+          test -s settings.gradle.kts
+          test -s app/build.gradle.kts
+          test -s app/src/main/cpp/CMakeLists.txt
+          grep -Fq 'rootProject.name = "EKA-PUSPITAWATI"' settings.gradle.kts
+          grep -Fq 'namespace = "id.desa.ekapuspitawati"' app/build.gradle.kts
+          grep -Fq 'applicationId = "id.desa.ekapuspitawati"' app/build.gradle.kts
+          grep -Fq 'ndkVersion = "30.0.16248370"' app/build.gradle.kts
+          grep -Fq 'version = "3.22.1"' app/build.gradle.kts
+          test -s app/src/main/cpp/third_party/libs/arm64-v8a/liblcms2.a
+          echo "EKA_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Build installable release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$EKA_PROJECT_DIR"
+          gradle --no-daemon --stacktrace :app:assembleRelease
+          test -s app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: EKA-PUSPITAWATI-CMYK-V5.2-LITE-APK
+          path: ${{ env.EKA_PROJECT_DIR }}/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
