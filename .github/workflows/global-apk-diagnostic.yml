@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, master]
     paths:
-      - '**96.4.77*BAGIAN-*.zip'
+      - '**96.4.78*BAGIAN-*.zip'
       - 'scripts/**'
       - '.github/workflows/global-apk-diagnostic.yml'
 
@@ -31,24 +31,24 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Locate, validate and extract source 96.4.77
+      - name: Locate, validate and extract source 96.4.78
         id: source
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$DIAGNOSTIC_DIR"
-          mapfile -t P1 < <(find "$GITHUB_WORKSPACE" -type f -iname '*96.4.77*BAGIAN-1*.zip' | sort)
-          mapfile -t P2 < <(find "$GITHUB_WORKSPACE" -type f -iname '*96.4.77*BAGIAN-2*.zip' | sort)
+          mapfile -t P1 < <(find "$GITHUB_WORKSPACE" -type f -iname '*96.4.78*BAGIAN-1*.zip' | sort)
+          mapfile -t P2 < <(find "$GITHUB_WORKSPACE" -type f -iname '*96.4.78*BAGIAN-2*.zip' | sort)
           if (( ${#P1[@]} != 1 || ${#P2[@]} != 1 )); then
             {
               echo "## SOURCE ERROR"
-              echo "Dibutuhkan tepat satu ZIP BAGIAN 1 dan satu ZIP BAGIAN 2 versi 96.4.77."
+              echo "Dibutuhkan tepat satu ZIP BAGIAN 1 dan satu ZIP BAGIAN 2 versi 96.4.78."
               echo "Ditemukan: BAGIAN-1=${#P1[@]}, BAGIAN-2=${#P2[@]}."
               echo
               echo "ZIP yang tersedia:"
               find "$GITHUB_WORKSPACE" -type f -iname '*.zip' -printf '%P\n' | sort
             } > "$DIAGNOSTIC_DIR/source-status.md"
-            echo "::error::Source 96.4.77 tidak ditemukan secara tepat. Lihat artifact diagnostic."
+            echo "::error::Source 96.4.78 tidak ditemukan secara tepat. Lihat artifact diagnostic."
             exit 1
           fi
           unzip -tq "${P1[0]}"
@@ -76,7 +76,7 @@ jobs:
           echo "EKA_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           {
             echo "# Source validation"
-            echo "- Source version: 96.4.77"
+            echo "- Source version: 96.4.78"
             echo "- BAGIAN 1: valid"
             echo "- BAGIAN 2: valid"
             echo "- Project directory: $PROJECT_DIR"
@@ -136,7 +136,7 @@ jobs:
           BUILD="$EKA_PROJECT_DIR/app/build"
           {
             echo "# Merged Manifest Collection"
-            echo "- Source: 96.4.77"
+            echo "- Source: 96.4.78"
             echo "- Collection only; no application source files modified."
             echo
             echo "## Matching manifest and merger report files"
@@ -201,7 +201,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: EKA-PUSPITAWATI-GLOBAL-APK-DIAGNOSTIC-V1.5
+          name: EKA-PUSPITAWATI-GLOBAL-APK-DIAGNOSTIC-V1.6
           path: diagnostic-output/
           if-no-files-found: warn
           retention-days: 30
