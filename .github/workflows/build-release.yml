@@ -1,9 +1,7 @@
-name: Build EKA PUSPITAWATI CMYK V5.2 Lite - Signed Release APK
+name: Build EKA-PUSPITAWATI GLOBAL SOURCE - Signed Release APK
 
 on:
   workflow_dispatch:
-  push:
-    branches: [ main, master ]
 
 permissions:
   contents: read
@@ -11,7 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 50
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,7 +20,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK, NDK and CMake
+      - name: Install Android SDK
         shell: bash
         run: |
           set -euo pipefail
@@ -37,11 +35,17 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_SDK_ROOT" \
             "platform-tools" \
             "platforms;android-35" \
+            "build-tools;35.0.0" \
             "build-tools;36.0.0" \
             "ndk;30.0.16248370" \
             "cmake;3.22.1"
@@ -51,98 +55,45 @@ jobs:
         with:
           gradle-version: '9.6.0'
 
-      - name: Locate and combine CMYK V5.2 Lite source parts
+      - name: Locate and verify EKA-PUSPITAWATI source
         shell: bash
         run: |
           set -euo pipefail
-
           PROJECT_DIR="$GITHUB_WORKSPACE"
-
-          # Jika repository berisi project Android secara langsung, gunakan itu.
-          if [[ ! -s "$PROJECT_DIR/settings.gradle.kts" || ! -s "$PROJECT_DIR/app/build.gradle.kts" ]]; then
-            echo "Project tidak berada di root repository. Mencari dua arsip sumber..."
-
-            # Menerima nama ZIP standar dan ZIP revisi yang memiliki akhiran,
-            # misalnya -ARSIP-SP-SPPT.
-            mapfile -t PART1_FILES < <(
-              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f \
-                -iname '*EKA-PUSPITAWATI-CMYK-V5.2-LITE*BAGIAN-1*.zip' \
-                -print | sort
-            )
-            mapfile -t PART2_FILES < <(
-              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f \
-                -iname '*EKA-PUSPITAWATI-CMYK-V5.2-LITE*BAGIAN-2*.zip' \
-                -print | sort
-            )
-
-            if (( ${#PART1_FILES[@]} == 0 )); then
-              echo "::error::ZIP BAGIAN 1 tidak ditemukan. Pastikan arsip sumber CMYK V5.2 LITE BAGIAN 1 sudah diunggah ke repository."
-              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f -iname '*.zip' -print || true
-              exit 1
-            fi
-            if (( ${#PART2_FILES[@]} == 0 )); then
-              echo "::error::ZIP BAGIAN 2 tidak ditemukan. Pastikan arsip sumber CMYK V5.2 LITE BAGIAN 2 sudah diunggah ke repository."
-              find "$GITHUB_WORKSPACE" -maxdepth 6 -type f -iname '*.zip' -print || true
-              exit 1
-            fi
-
-            # Dahulukan paket revisi Arsip SP/SPPT jika ada; jika tidak,
-            # gunakan nama standar, lalu fallback ke arsip yang ditemukan.
-            PART1="${PART1_FILES[-1]}"
-            PART2="${PART2_FILES[-1]}"
-            for candidate in "${PART1_FILES[@]}"; do
-              if [[ "$candidate" == *"-ARSIP-SP-SPPT.zip" ]]; then PART1="$candidate"; fi
-            done
-            for candidate in "${PART2_FILES[@]}"; do
-              if [[ "$candidate" == *"-ARSIP-SP-SPPT.zip" ]]; then PART2="$candidate"; fi
-            done
-            echo "Menggunakan BAGIAN 1: $(basename "$PART1")"
-            echo "Menggunakan BAGIAN 2: $(basename "$PART2")"
-
-            unzip -tq "$PART1"
-            unzip -tq "$PART2"
-
-            SOURCE_DIR="$RUNNER_TEMP/eka-cmyk-source"
-            mkdir -p "$SOURCE_DIR"
-            unzip -oq "$PART1" -d "$SOURCE_DIR"
-            unzip -oq "$PART2" -d "$SOURCE_DIR"
-
-            # Cari root proyek berdasarkan pasangan settings.gradle.kts
-            # dan app/build.gradle.kts, bukan hanya nama folder ZIP.
-            PROJECT_DIR=""
-            while IFS= read -r -d '' SETTINGS_FILE; do
-              CANDIDATE="$(dirname "$SETTINGS_FILE")"
-              if [[ -s "$CANDIDATE/app/build.gradle.kts" ]]; then
-                PROJECT_DIR="$CANDIDATE"
-                break
-              fi
-            done < <(find "$SOURCE_DIR" -type f -name settings.gradle.kts -print0)
-
-            if [[ -z "$PROJECT_DIR" ]]; then
-              echo "::error::ZIP berhasil diekstrak, tetapi root proyek Android (settings.gradle.kts + app/build.gradle.kts) tidak ditemukan."
-              find "$SOURCE_DIR" -maxdepth 5 -type f \( -name settings.gradle.kts -o -name build.gradle.kts \) -print
-              exit 1
-            fi
-          fi
-
-          if [[ ! -s "$PROJECT_DIR/settings.gradle.kts" || ! -s "$PROJECT_DIR/app/build.gradle.kts" ]]; then
-            echo "::error::Folder proyek CMYK hasil penggabungan tidak lengkap: $PROJECT_DIR"
+          PART1="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname '*BAGIAN-1*.zip' -print -quit)"
+          PART2="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname '*BAGIAN-2*.zip' -print -quit)"
+          if [ -n "$PART1" ] && [ -n "$PART2" ]; then
+            # The uploaded paired source archives take precedence over any older root checkout.
+            mkdir -p "$RUNNER_TEMP/eka-source"
+            unzip -oq "$PART1" -d "$RUNNER_TEMP/eka-source"
+            unzip -oq "$PART2" -d "$RUNNER_TEMP/eka-source"
+            PROJECT_DIR="$(find "$RUNNER_TEMP/eka-source" -type f -name settings.gradle.kts -print -quit | xargs -r dirname)"
+          elif [ ! -f "$PROJECT_DIR/settings.gradle.kts" ] || [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "::error::Folder sumber atau kedua ZIP BAGIAN 1 dan BAGIAN 2 tidak ditemukan."
             exit 1
           fi
+          test -n "$PROJECT_DIR"
+          test -f "$PROJECT_DIR/settings.gradle.kts"
+          test -f "$PROJECT_DIR/app/build.gradle.kts"
+          test -f "$PROJECT_DIR/app/src/main/cpp/CMakeLists.txt"
+          grep -q 'rootProject.name = "EKA-PUSPITAWATI"' "$PROJECT_DIR/settings.gradle.kts"
+          grep -q 'namespace = "id.desa.ekapuspitawati"' "$PROJECT_DIR/app/build.gradle.kts"
+          grep -q 'applicationId = "id.desa.ekapuspitawati"' "$PROJECT_DIR/app/build.gradle.kts"
+          grep -q 'ndkVersion = "30.0.16248370"' "$PROJECT_DIR/app/build.gradle.kts"
+          grep -q 'version = "3.22.1"' "$PROJECT_DIR/app/build.gradle.kts"
+          echo "EKA_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Selected source: $PROJECT_DIR"
 
-          cd "$PROJECT_DIR"
-          test -s app/src/main/cpp/CMakeLists.txt
-          grep -Fq 'rootProject.name = "EKA-PUSPITAWATI"' settings.gradle.kts
-          grep -Fq 'namespace = "id.desa.ekapuspitawati"' app/build.gradle.kts
-          grep -Fq 'applicationId = "id.desa.ekapuspitawati"' app/build.gradle.kts
-          grep -Fq 'ndkVersion = "30.0.16248370"' app/build.gradle.kts
-          grep -Fq 'version = "3.22.1"' app/build.gradle.kts
-          test -s app/src/main/cpp/third_party/libs/arm64-v8a/liblcms2.a
+      - name: Verify Little CMS native inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$EKA_PROJECT_DIR"
+          for ABI in arm64-v8a armeabi-v7a x86 x86_64; do
+            test -s "app/src/main/cpp/third_party/libs/$ABI/liblcms2.a"
+          done
           test -s app/src/main/cpp/third_party/include/lcms2.h
           test -s app/src/main/cpp/lcms2_jni.cpp
-
-          echo "EKA_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Sumber CMYK V5.2 LITE siap: $PROJECT_DIR"
 
       - name: Run Debug unit tests
         shell: bash
@@ -156,23 +107,23 @@ jobs:
         run: |
           set -euo pipefail
           cd "$EKA_PROJECT_DIR"
-          gradle --no-daemon :app:assembleRelease --stacktrace
-          APK="$EKA_PROJECT_DIR/app/build/outputs/apk/release/app-release.apk"
+          gradle --no-daemon -PciUnsignedRelease=true :app:assembleRelease --stacktrace
+          APK="$EKA_PROJECT_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
           test -s "$APK"
-          echo "RELEASE_APK=$APK" >> "$GITHUB_ENV"
+          echo "UNSIGNED_APK=$APK" >> "$GITHUB_ENV"
 
-      - name: Sign Release APK with existing repository secrets
+      - name: Sign Release APK with repository secrets
         shell: bash
         env:
           ANDROID_NEW_SIGNING_KEYSTORE_BASE64: ${{ secrets.ANDROID_NEW_SIGNING_KEYSTORE_BASE64 }}
+          ANDROID_NEW_SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_NEW_SIGNING_STORE_PASSWORD }}
           ANDROID_NEW_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_NEW_SIGNING_KEY_ALIAS }}
           ANDROID_NEW_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_NEW_SIGNING_KEY_PASSWORD }}
-          ANDROID_NEW_SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_NEW_SIGNING_STORE_PASSWORD }}
         run: |
           set -euo pipefail
-          for name in ANDROID_NEW_SIGNING_KEYSTORE_BASE64 ANDROID_NEW_SIGNING_KEY_ALIAS ANDROID_NEW_SIGNING_KEY_PASSWORD ANDROID_NEW_SIGNING_STORE_PASSWORD; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::GitHub Actions Secret $name belum diatur atau kosong."
+          for name in ANDROID_NEW_SIGNING_KEYSTORE_BASE64 ANDROID_NEW_SIGNING_STORE_PASSWORD ANDROID_NEW_SIGNING_KEY_ALIAS ANDROID_NEW_SIGNING_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::GitHub Actions secret $name belum diatur. Ikuti PETUNJUK-SIGNING-REVISI-79.md."
               exit 1
             fi
           done
@@ -180,9 +131,9 @@ jobs:
           printf '%s' "$ANDROID_NEW_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           test -s "$KEYSTORE"
           BUILD_TOOLS="$ANDROID_SDK_ROOT/build-tools/36.0.0"
-          ALIGNED="$RUNNER_TEMP/eka-release-aligned.apk"
-          SIGNED="$EKA_PROJECT_DIR/app/build/outputs/apk/release/EKA-PUSPITAWATI-CMYK-V5.2-LITE-RELEASE-SIGNED.apk"
-          "$BUILD_TOOLS/zipalign" -p -f 4 "$RELEASE_APK" "$ALIGNED"
+          ALIGNED="$RUNNER_TEMP/app-release-aligned.apk"
+          SIGNED="$EKA_PROJECT_DIR/app/build/outputs/apk/release/EKA-PUSPITAWATI-RELEASE-SIGNED.apk"
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$UNSIGNED_APK" "$ALIGNED"
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE" \
             --ks-key-alias "$ANDROID_NEW_SIGNING_KEY_ALIAS" \
@@ -197,7 +148,7 @@ jobs:
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: EKA-PUSPITAWATI-CMYK-V5.2-LITE-RELEASE-SIGNED
-          path: ${{ env.EKA_PROJECT_DIR }}/app/build/outputs/apk/release/EKA-PUSPITAWATI-CMYK-V5.2-LITE-RELEASE-SIGNED.apk
+          name: EKA-PUSPITAWATI-GLOBAL-SOURCE-20261213-RELEASE-SIGNED
+          path: ${{ env.EKA_PROJECT_DIR }}/app/build/outputs/apk/release/EKA-PUSPITAWATI-RELEASE-SIGNED.apk
           if-no-files-found: error
           retention-days: 30
