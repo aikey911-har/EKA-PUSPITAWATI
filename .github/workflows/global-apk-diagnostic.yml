@@ -126,6 +126,53 @@ jobs:
           cd "$EKA_PROJECT_DIR"
           gradle --no-daemon :app:lintRelease --stacktrace \
             2>&1 | tee "$GITHUB_WORKSPACE/$DIAGNOSTIC_DIR/android-lint.log"
+      - name: Collect merged manifest report (read-only)
+        if: always() && steps.source.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$DIAGNOSTIC_DIR/merged-manifest"
+          mkdir -p "$OUT"
+          BUILD="$EKA_PROJECT_DIR/app/build"
+          {
+            echo "# Merged Manifest Collection"
+            echo "- Source: 96.4.77"
+            echo "- Collection only; no application source files modified."
+            echo
+            echo "## Matching manifest and merger report files"
+          } > "$OUT/STATUS.md"
+          FOUND=0
+          for REL in \
+            "intermediates/merged_manifest" \
+            "intermediates/merged_manifests" \
+            "intermediates/packaged_manifests" \
+            "outputs/logs/manifest-merger-release-report.txt"; do
+            TARGET="$BUILD/$REL"
+            if [[ -e "$TARGET" ]]; then
+              if [[ -d "$TARGET" ]]; then
+                while IFS= read -r -d '' FILE; do
+                  DEST="$OUT/$REL/$(basename "$FILE")"
+                  mkdir -p "$(dirname "$DEST")"
+                  cp "$FILE" "$DEST"
+                  echo "- Collected: $REL/$(basename "$FILE")" >> "$OUT/STATUS.md"
+                  FOUND=$((FOUND + 1))
+                done < <(find "$TARGET" -type f \( -name 'AndroidManifest.xml' -o -iname '*manifest*blame*' -o -iname '*manifest*report*' \) -print0)
+              elif [[ -f "$TARGET" ]]; then
+                mkdir -p "$(dirname "$OUT/$REL")"
+                cp "$TARGET" "$OUT/$REL"
+                echo "- Collected: $REL" >> "$OUT/STATUS.md"
+                FOUND=$((FOUND + 1))
+              fi
+            fi
+          done
+          if (( FOUND == 0 )); then
+            echo "- No merged manifest files found in the expected AGP output locations." >> "$OUT/STATUS.md"
+          else
+            echo >> "$OUT/STATUS.md"
+            echo "Total files collected: $FOUND" >> "$OUT/STATUS.md"
+          fi
+          find "$OUT" -type f -print
+
       - name: Build release and collect R8 mapping
         if: steps.source.outcome == 'success'
         continue-on-error: true
@@ -154,7 +201,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: EKA-PUSPITAWATI-GLOBAL-APK-DIAGNOSTIC-V1.4
+          name: EKA-PUSPITAWATI-GLOBAL-APK-DIAGNOSTIC-V1.5
           path: diagnostic-output/
           if-no-files-found: warn
           retention-days: 30
