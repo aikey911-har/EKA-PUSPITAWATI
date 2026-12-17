@@ -1,3 +1,4 @@
+
 name: Build EKA-PUSPITAWATI GLOBAL SOURCE - Signed Release APK
 
 on:
@@ -10,6 +11,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 50
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -62,8 +64,8 @@ jobs:
           PROJECT_DIR="$GITHUB_WORKSPACE"
           PART1="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname '*BAGIAN-1*.zip' -print -quit)"
           PART2="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname '*BAGIAN-2*.zip' -print -quit)"
+
           if [ -n "$PART1" ] && [ -n "$PART2" ]; then
-            # The uploaded paired source archives take precedence over any older root checkout.
             mkdir -p "$RUNNER_TEMP/eka-source"
             unzip -oq "$PART1" -d "$RUNNER_TEMP/eka-source"
             unzip -oq "$PART2" -d "$RUNNER_TEMP/eka-source"
@@ -72,15 +74,18 @@ jobs:
             echo "::error::Folder sumber atau kedua ZIP BAGIAN 1 dan BAGIAN 2 tidak ditemukan."
             exit 1
           fi
+
           test -n "$PROJECT_DIR"
           test -f "$PROJECT_DIR/settings.gradle.kts"
           test -f "$PROJECT_DIR/app/build.gradle.kts"
           test -f "$PROJECT_DIR/app/src/main/cpp/CMakeLists.txt"
+
           grep -q 'rootProject.name = "EKA-PUSPITAWATI"' "$PROJECT_DIR/settings.gradle.kts"
           grep -q 'namespace = "id.desa.ekapuspitawati"' "$PROJECT_DIR/app/build.gradle.kts"
           grep -q 'applicationId = "id.desa.ekapuspitawati"' "$PROJECT_DIR/app/build.gradle.kts"
           grep -q 'ndkVersion = "30.0.16248370"' "$PROJECT_DIR/app/build.gradle.kts"
           grep -q 'version = "3.22.1"' "$PROJECT_DIR/app/build.gradle.kts"
+
           echo "EKA_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Selected source: $PROJECT_DIR"
 
@@ -127,19 +132,24 @@ jobs:
               exit 1
             fi
           done
+
           KEYSTORE="$RUNNER_TEMP/eka-puspitawati-release.jks"
           printf '%s' "$ANDROID_NEW_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           test -s "$KEYSTORE"
+
           BUILD_TOOLS="$ANDROID_SDK_ROOT/build-tools/36.0.0"
           ALIGNED="$RUNNER_TEMP/app-release-aligned.apk"
           SIGNED="$EKA_PROJECT_DIR/app/build/outputs/apk/release/EKA-PUSPITAWATI-RELEASE-SIGNED.apk"
+
           "$BUILD_TOOLS/zipalign" -p -f 4 "$UNSIGNED_APK" "$ALIGNED"
+
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE" \
             --ks-key-alias "$ANDROID_NEW_SIGNING_KEY_ALIAS" \
             --ks-pass env:ANDROID_NEW_SIGNING_STORE_PASSWORD \
             --key-pass env:ANDROID_NEW_SIGNING_KEY_PASSWORD \
             --out "$SIGNED" "$ALIGNED"
+
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$SIGNED"
           test -s "$SIGNED"
           sha256sum "$SIGNED"
@@ -151,4 +161,13 @@ jobs:
           name: EKA-PUSPITAWATI-GLOBAL-SOURCE-20261213-RELEASE-SIGNED
           path: ${{ env.EKA_PROJECT_DIR }}/app/build/outputs/apk/release/EKA-PUSPITAWATI-RELEASE-SIGNED.apk
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload R8 Mapping File
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: EKA-PUSPITAWATI-R8-MAPPING
+          path: ${{ env.EKA_PROJECT_DIR }}/app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: warn
           retention-days: 30
