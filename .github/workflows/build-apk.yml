@@ -23,7 +23,7 @@ jobs:
           java-version: '17'
 
       - name: Install Android SDK packages
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
       - name: Accept SDK licenses and install build tools
         run: |
