@@ -68,8 +68,8 @@ jobs:
         run: |
           set -euo pipefail
           PROJECT_DIR="$GITHUB_WORKSPACE"
-          PART1="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname '*BAGIAN-1*.zip' -print -quit)"
-          PART2="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname '*BAGIAN-2*.zip' -print -quit)"
+          PART1="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname '*96.4.81*BAGIAN-1*.zip' -print -quit)"
+          PART2="$(find "$GITHUB_WORKSPACE" -maxdepth 2 -type f -iname '*96.4.81*BAGIAN-2*.zip' -print -quit)"
           if [ -n "$PART1" ] && [ -n "$PART2" ]; then
             # The uploaded paired source archives take precedence over any older root checkout.
             mkdir -p "$RUNNER_TEMP/eka-source"
