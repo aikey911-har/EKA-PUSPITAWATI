@@ -1,0 +1,129 @@
+
+name: GLOBAL APK DIAGNOSTIC - EKA PUSPITAWATI CMYK V5.2 LITE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - '**.zip'
+      - 'scripts/**'
+      - '.github/workflows/global-apk-diagnostic.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Locate and extract source
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$GITHUB_WORKSPACE"
+
+          mapfile -t P1 < <(find "$ROOT" -type f -iname '*96.4.74*BAGIAN-1*.zip' | sort)
+          mapfile -t P2 < <(find "$ROOT" -type f -iname '*96.4.74*BAGIAN-2*.zip' | sort)
+
+          if (( ${#P1[@]} == 0 || ${#P2[@]} == 0 )); then
+            echo "::error::Arsip source 96.4.74 BAGIAN 1 dan 2 belum ditemukan."
+            exit 1
+          fi
+
+          SRC="$RUNNER_TEMP/eka-source"
+          mkdir -p "$SRC"
+          unzip -oq "${P1[0]}" -d "$SRC"
+          unzip -oq "${P2[0]}" -d "$SRC"
+
+          PROJECT_DIR=""
+          while IFS= read -r -d '' f; do
+            d="$(dirname "$f")"
+            if [[ -f "$d/app/build.gradle.kts" ]]; then
+              PROJECT_DIR="$d"
+              break
+            fi
+          done < <(find "$SRC" -name settings.gradle.kts -print0)
+
+          if [[ -z "$PROJECT_DIR" ]]; then
+            echo "::error::Root project Android tidak ditemukan."
+            exit 1
+          fi
+
+          echo "EKA_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Run static diagnostic
+        run: |
+          mkdir -p diagnostic-output
+          python scripts/global_apk_diagnostic.py \
+            --project "$EKA_PROJECT_DIR" \
+            --out diagnostic-output
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Run unit tests
+        continue-on-error: true
+        run: |
+          cd "$EKA_PROJECT_DIR"
+          gradle --no-daemon :app:testDebugUnitTest --stacktrace \
+            2>&1 | tee "$GITHUB_WORKSPACE/diagnostic-output/unit-tests.log"
+
+      - name: Run Android Lint
+        continue-on-error: true
+        run: |
+          cd "$EKA_PROJECT_DIR"
+          gradle --no-daemon :app:lintRelease --stacktrace \
+            2>&1 | tee "$GITHUB_WORKSPACE/diagnostic-output/android-lint.log"
+
+      - name: Build release and collect R8 mapping
+        continue-on-error: true
+        run: |
+          cd "$EKA_PROJECT_DIR"
+          gradle --no-daemon :app:assembleRelease --stacktrace \
+            2>&1 | tee "$GITHUB_WORKSPACE/diagnostic-output/release-build.log"
+
+      - name: Collect R8 mapping
+        if: always()
+        run: |
+          mkdir -p diagnostic-output/r8
+          MAP="$EKA_PROJECT_DIR/app/build/outputs/mapping/release/mapping.txt"
+          if [[ -s "$MAP" ]]; then
+            cp "$MAP" diagnostic-output/r8/mapping.txt
+            echo "R8 mapping tersedia." > diagnostic-output/r8/STATUS.txt
+          else
+            echo "R8 mapping tidak dihasilkan." > diagnostic-output/r8/STATUS.txt
+          fi
+
+      - name: Upload diagnostic reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: EKA-PUSPITAWATI-GLOBAL-APK-DIAGNOSTIC-V1
+          path: diagnostic-output/
+          if-no-files-found: warn
+          retention-days: 30
